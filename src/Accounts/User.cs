@@ -41,6 +41,9 @@ public class User
 
         /// <summary>OAuth email associated with this account, if any.</summary>
         public string OAuthEmail { get; set; } = "";
+
+        /// <summary>Total seconds spent with a backend reserved for generation.</summary>
+        public double TotalGenTimeSeconds { get; set; } = 0;
     }
 
     public void BuildRoles()
@@ -102,6 +105,16 @@ public class User
                 return;
             }
             SessionHandlerSource.UserDatabase.Upsert(Data);
+        }
+    }
+
+    /// <summary>Reports time this user has spent generating, and saves the update.</summary>
+    public void AddGenTime(double seconds)
+    {
+        lock (SessionHandlerSource.DBLock)
+        {
+            Data.TotalGenTimeSeconds += seconds;
+            Save();
         }
     }
 
@@ -373,7 +386,7 @@ public class User
         public OutpathFillHelper(T2IParamInput user_input, User user, string batchId)
         {
             UserInput = user_input;
-            ExtraMetaSimplified = user_input.ExtraMeta.ToDictionary(p => T2IParamTypes.CleanTypeName(p.Key), p => p.Value);
+            ExtraMetaSimplified = user_input.ExtraMeta.Select(p => (T2IParamTypes.CleanTypeName(p.Key), p.Value)).PairsToDictionary(false);
             LinkedUser = user;
             BatchID = batchId;
             SkipFolders = LinkedUser?.Settings?.OutPathBuilder?.ModelPathsSkipFolders ?? false;

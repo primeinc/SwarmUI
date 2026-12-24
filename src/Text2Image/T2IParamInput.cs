@@ -128,6 +128,9 @@ public class T2IParamInput
     /// <summary>Extra data to store in metadata.</summary>
     public Dictionary<string, object> ExtraMeta = [];
 
+    /// <summary>Optional transformations applied to the generated output metadata.</summary>
+    public List<Action<JObject>> MetadataModifiers = [];
+
     /// <summary>Indices in the LoRA parameter lists that are dynamically applied by prompt conditioning hooks.</summary>
     public List<int> DynamicLoraIndices = [];
 
@@ -286,11 +289,11 @@ public class T2IParamInput
     {
         if (val is MediaFile file)
         {
-            return file.AsBase64;
+            return file.AsDataString();
         }
         else if (val is IEnumerable<MediaFile> mediaList)
         {
-            return mediaList.Select(media => media.AsBase64).JoinString("|");
+            return mediaList.Select(media => media.AsDataString()).JoinString("|");
         }
         else if (val is List<string> strList)
         {
@@ -484,6 +487,10 @@ public class T2IParamInput
             {
                 final["sui_models"] = models;
             }
+        }
+        foreach (Action<JObject> modifier in MetadataModifiers)
+        {
+            modifier(final);
         }
         return final;
     }
@@ -700,7 +707,7 @@ public class T2IParamInput
     public void Set(T2IParamType param, string val, int sectionId = 0)
     {
         GetSectionParamOverrides(sectionId).Set(param, val);
-        if (param.FeatureFlag is not null)
+        if (!string.IsNullOrWhiteSpace(param.FeatureFlag))
         {
             RequiredFlags.UnionWith(param.FeatureFlag.SplitFast(','));
         }
@@ -710,7 +717,7 @@ public class T2IParamInput
     public void Set<T>(T2IRegisteredParam<T> param, T val, int sectionId = 0)
     {
         GetSectionParamOverrides(sectionId).Set(param, val);
-        if (param.Type.FeatureFlag is not null)
+        if (!string.IsNullOrWhiteSpace(param.Type.FeatureFlag))
         {
             RequiredFlags.UnionWith(param.Type.FeatureFlag.SplitFast(','));
         }

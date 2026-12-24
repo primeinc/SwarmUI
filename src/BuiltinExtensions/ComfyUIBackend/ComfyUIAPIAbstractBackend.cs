@@ -22,7 +22,7 @@ namespace SwarmUI.Builtin_ComfyUIBackend;
 public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
 {
     /// <summary>Get the network API address for the comfy instance.</summary>
-    public abstract string APIAddress { get; }
+    public string APIAddress => string.IsNullOrWhiteSpace(WebAddress) ? "" : $"{WebAddress}/api";
 
     /// <summary>Get the web frontend address for the comfy instance.</summary>
     public abstract string WebAddress { get; }
@@ -665,6 +665,14 @@ public abstract class ComfyUIAPIAbstractBackend : AbstractT2IBackend
                     else if (cleanCheckMessage.StartsWith("cuda error: operation not permitted") && cleanCheckMessage.Contains("for debugging consider passing cuda_launch_blocking=1"))
                     {
                         note = $"\n\n-- This looks like an NVIDIA CUDA driver fault. This may indicate your GPU has a fault, or that your drivers yielded an error. You may need to restart SwarmUI, or your whole PC. Check whether other GPU related tasks are functioning, such as whether you can call 'nvidia-smi' and get a correct result.";
+                        if (Program.ServerSettings.Maintenance.RestartOnGpuCriticalError)
+                        {
+                            Program.RequestRestart();
+                        }
+                    }
+                    else if (cleanCheckMessage.StartsWith("allocation on device 0 would exceed allowed memory"))
+                    {
+                        note = $"\n\n-- This looks like a memory issue. Check whether you have other programs competing for VRAM. This failure may leave a corrupt memory state and may benefit from a restart.";
                         if (Program.ServerSettings.Maintenance.RestartOnGpuCriticalError)
                         {
                             Program.RequestRestart();

@@ -8,7 +8,8 @@ class MovableGenTab {
         this.title = this.navElem.innerText;
         this.defaultGroup = findParentOfClass(this.navElem, 'swarm-gen-tab-subnav');
         this.currentGroup = this.defaultGroup;
-        this.targetGroupId = getCookie(`tabloc_${this.id}`) || this.defaultGroup.id;
+        this.targetGroupId = localStorage.getItem(`tabloc_${this.id}`) || this.defaultGroup.id;
+        this.priority = parseFloat(localStorage.getItem(`tabpriority_${this.id}`)) || 0;
         this.visible = true;
         this.navElem.removeAttribute('data-bs-toggle');
         this.navElem.addEventListener('click', this.clickOn.bind(this));
@@ -64,10 +65,16 @@ class MovableGenTab {
             }
         }
         if (this.targetGroupId != this.defaultGroup.id) {
-            setCookie(`tabloc_${this.id}`, this.targetGroupId, 365);
+            localStorage.setItem(`tabloc_${this.id}`, this.targetGroupId);
         }
         else {
-            deleteCookie(`tabloc_${this.id}`);
+            localStorage.removeItem(`tabloc_${this.id}`);
+        }
+        if (this.priority != 0) {
+            localStorage.setItem(`tabpriority_${this.id}`, this.priority);
+        }
+        else {
+            localStorage.removeItem(`tabpriority_${this.id}`);
         }
         if (!this.visible && this.navElem.classList.contains('active')) {
             this.clickOther();
@@ -103,7 +110,7 @@ class GenTabLayout {
     bottomSectionBarPos = parseInt(getCookie('barspot_pageBarMidPx') || '-1');
 
     /** Tabs to hide. */
-    hideTabs = (getCookie('layout_hidetabs') || '').split(',');
+    hideTabs = (localStorage.getItem('layout_hidetabs') || '').split(',');
 
     /** Layout to use as mobile/desktop/auto. */
     mobileDesktopLayout = localStorage.getItem('layout_mobileDesktop') || 'auto';
@@ -117,6 +124,7 @@ class GenTabLayout {
         this.topSection = getRequiredElementById('t2i_top_bar');
         this.bottomInfoBar = getRequiredElementById('bottom_info_bar');
         this.bottomBar = getRequiredElementById('t2i_bottom_bar');
+        this.bottomBarContent = getRequiredElementById('t2i_bottom_bar_content');
         this.inputSidebar = getRequiredElementById('input_sidebar');
         this.mainImageArea = getRequiredElementById('main_image_area');
         this.currentImage = getRequiredElementById('current_image');
@@ -710,7 +718,6 @@ class GenTabLayout {
             let offset = container.getBoundingClientRect().top - parent.getBoundingClientRect().top;
             container.style.height = `calc(100% - ${offset}px)`;
         }
-        browserUtil.makeVisible(document);
     }
 
     /** Mobile overlay positioning path (small-window only). */
@@ -832,9 +839,6 @@ class GenTabLayout {
                 tab.visible = false;
             }
             tab.update();
-            tab.navElem.addEventListener('click', () => {
-                browserUtil.makeVisible(tab.contentElem);
-            });
         }
         this.reapplyPositions();
         this.leftSplitBar.addEventListener('mousedown', (e) => {
@@ -1036,12 +1040,7 @@ class GenTabLayout {
             this.mobileTopbarCanDrag = false;
             this.mobileTopbarDragging = false;
             document.body.classList.remove('mobile-panel-dragging');
-            if (this.isSmallWindow && document.body.classList.contains('modal-open')) {
-                this.swipeStartX = -1;
-                this.swipeStartY = -1;
-                return;
-            }
-            if (this.isSmallWindow && this.isMobileSplitterTouchTarget(e.target)) {
+            if (this.isSmallWindow && (document.body.classList.contains('modal-open') || this.isMobileSplitterTouchTarget(e.target) || (this.isMobileBottomOpen() && this.bottomBarContent.contains(e.target)))) {
                 this.swipeStartX = -1;
                 this.swipeStartY = -1;
                 return;
@@ -1242,8 +1241,8 @@ class GenTabLayout {
         this.buildConfigArea();
     }
 
-    rebuildVisibleCookie() {
-        setCookie('layout_hidetabs', this.managedTabs.filter(t => !t.visible).map(t => t.id).join(','), 365);
+    saveHiddenTabs() {
+        localStorage.setItem('layout_hidetabs', this.managedTabs.filter(t => !t.visible).map(t => t.id).join(','));
     }
 
     updateConfigFor(id) {
@@ -1251,20 +1250,103 @@ class GenTabLayout {
         if (tab) {
             tab.visible = getRequiredElementById(`tabconfig_${id}_visible`).checked;
             tab.targetGroupId = getRequiredElementById(`tabconfig_${id}_group`).value;
+            let priority = getRequiredElementById(`tabconfig_${id}_priority`).valueAsNumber;
+            if (Number.isFinite(priority)) {
+                tab.priority = priority;
+            }
             tab.update();
             this.buildConfigArea();
         }
     }
 
+    startRowDrag(e, tab) {
+        if (e.button != 0 || !e.isPrimary) {
+            return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        let area = this.layoutConfigArea;
+        let row = getRequiredElementById(`tabconfig_${tab.id}_row`);
+        let originalGroup = row.parentElement;
+        let originalNext = row.nextElementSibling;
+        let pointerId = e.pointerId;
+        row.classList.add('gen-tab-layout-dragging');
+        area.classList.add('gen-tab-layout-config-dragging');
+        area.setPointerCapture(pointerId);
+        let move = (e) => {
+            if (e.pointerId != pointerId) {
+                return;
+            }
+            let target = document.elementFromPoint(e.clientX, e.clientY);
+            let group = target?.closest('.gen-tab-layout-group');
+            if (!group || !area.contains(group)) {
+                return;
+            }
+            let targetRow = target.closest('tr');
+            if (targetRow == row) {
+                return;
+            }
+            if (targetRow && targetRow.dataset.tabId) {
+                let bounds = targetRow.getBoundingClientRect();
+                group.insertBefore(row, e.clientY < bounds.top + bounds.height / 2 ? targetRow : targetRow.nextElementSibling);
+            }
+            else {
+                group.insertBefore(row, group.querySelector('[data-tab-id]'));
+            }
+        };
+        let finish = (e) => {
+            if (e.pointerId != pointerId) {
+                return;
+            }
+            if (e.type == 'pointerup') {
+                move(e);
+            }
+            area.removeEventListener('pointermove', move);
+            area.removeEventListener('pointerup', finish);
+            area.removeEventListener('pointercancel', finish);
+            area.removeEventListener('lostpointercapture', finish);
+            row.classList.remove('gen-tab-layout-dragging');
+            area.classList.remove('gen-tab-layout-config-dragging');
+            if (area.hasPointerCapture(pointerId)) {
+                area.releasePointerCapture(pointerId);
+            }
+            let group = document.elementFromPoint(e.clientX, e.clientY)?.closest('.gen-tab-layout-group');
+            if (e.type == 'pointerup' && group && area.contains(group) && (row.parentElement != originalGroup || row.nextElementSibling != originalNext)) {
+                tab.targetGroupId = row.parentElement.dataset.groupId;
+                let rows = [...row.parentElement.querySelectorAll('[data-tab-id]')];
+                for (let i = 0; i < rows.length; i++) {
+                    let orderedTab = this.managedTabs.find(t => t.id == rows[i].dataset.tabId);
+                    orderedTab.priority = i;
+                    orderedTab.update();
+                }
+            }
+            this.buildConfigArea();
+            this.reapplyPositions();
+        };
+        area.addEventListener('pointermove', move);
+        area.addEventListener('pointerup', finish);
+        area.addEventListener('pointercancel', finish);
+        area.addEventListener('lostpointercapture', finish);
+    }
+
+    /** Builds layout controls grouped in the same order as the Generate tab navigation. */
     buildConfigArea() {
-        let html = '<table class="simple-table">\n<tr><th>Tab</th><th>Group</th><th>Visible</th></tr>\n';
-        let selectOptions = filterDistinctBy(this.managedTabs.map(t => t.defaultGroup), g => g.id).map(e => `<option value="${e.id}">${escapeHtml(e.dataset.title)}</option>`).join('\n');
-        for (let tab of this.managedTabs) {
-            html += `<tr>
-                    <td><b>${escapeHtml(tab.title)}</b></td>
-                    <td><select id="tabconfig_${tab.id}_group">${selectOptions}</select></td>
-                    <td><input type="checkbox" id="tabconfig_${tab.id}_visible" ${tab.visible ? 'checked' : ''}></td>
-                </tr>`;
+        let html = '<table class="simple-table gen-tab-layout-table"><thead><tr><th class="gen-tab-layout-drag-cell"></th><th>Tab</th><th>Group</th><th>Visible</th><th>Priority</th></tr></thead>';
+        let selectOptions = [...this.tabCollections].map(e => `<option value="${e.id}">${escapeHtml(e.dataset.title)}</option>`).join('\n');
+        for (let collection of this.tabCollections) {
+            let tabs = [...collection.querySelectorAll('.nav-link')].map(e => this.managedTabs.find(t => t.navElem == e));
+            html += `<tbody class="gen-tab-layout-group" data-group-id="${collection.id}"><tr class="gen-tab-layout-group-title"><th colspan="5">${escapeHtml(collection.dataset.title)}</th></tr>`;
+            for (let tab of tabs.sort((a, b) => a.priority - b.priority)) {
+                collection.appendChild(tab.navElem.parentElement);
+                html += `<tr id="tabconfig_${tab.id}_row" data-tab-id="${tab.id}">
+                        <td class="gen-tab-layout-drag-cell"><button type="button" class="basic-button gen-tab-layout-drag-handle" id="tabconfig_${tab.id}_drag" title="Drag to reorder or move between groups" aria-label="Move ${escapeHtmlNoBr(tab.title)}">&#9776;</button></td>
+                        <td><b>${escapeHtml(tab.title)}</b></td>
+                        <td><select id="tabconfig_${tab.id}_group">${selectOptions}</select></td>
+                        <td><input type="checkbox" id="tabconfig_${tab.id}_visible" ${tab.visible ? 'checked' : ''}></td>
+                        <td><input class="auto-number-small" type="number" id="tabconfig_${tab.id}_priority" value="${tab.priority}"></td>
+                    </tr>`;
+            }
+            html += '</tbody>';
         }
         html += '</table>';
         this.layoutConfigArea.innerHTML = html;
@@ -1272,8 +1354,10 @@ class GenTabLayout {
             getRequiredElementById(`tabconfig_${tab.id}_group`).value = tab.targetGroupId;
             getRequiredElementById(`tabconfig_${tab.id}_visible`).addEventListener('change', () => this.updateConfigFor(tab.id));
             getRequiredElementById(`tabconfig_${tab.id}_group`).addEventListener('change', () => this.updateConfigFor(tab.id));
+            getRequiredElementById(`tabconfig_${tab.id}_priority`).addEventListener('change', () => this.updateConfigFor(tab.id));
+            getRequiredElementById(`tabconfig_${tab.id}_drag`).addEventListener('pointerdown', (e) => this.startRowDrag(e, tab));
         }
-        this.rebuildVisibleCookie();
+        this.saveHiddenTabs();
     }
 
     resetSubTabs() {
@@ -1281,7 +1365,9 @@ class GenTabLayout {
             for (let tab of this.managedTabs) {
                 tab.targetGroupId = tab.defaultGroup.id;
                 tab.visible = true;
+                tab.priority = 0;
                 tab.update();
+                tab.defaultGroup.appendChild(tab.navElem.parentElement);
             }
             this.reapplyPositions();
             this.buildConfigArea();

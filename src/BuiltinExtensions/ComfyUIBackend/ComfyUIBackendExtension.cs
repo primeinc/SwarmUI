@@ -6,6 +6,7 @@ using Newtonsoft.Json.Linq;
 using SwarmUI.Accounts;
 using SwarmUI.Backends;
 using SwarmUI.Core;
+using SwarmUI.Media;
 using SwarmUI.Text2Image;
 using SwarmUI.Utils;
 using SwarmUI.WebAPI;
@@ -169,10 +170,71 @@ public class ComfyUIBackendExtension : Extension
         return [.. results];
     }
 
+    /// <summary>Use the selected media's generation metadata as the base for a standalone SeedVR result.</summary>
+    public static void PrepareSeedVRInput(T2IParamInput input)
+    {
+        if (!input.Get(SeedVROnly, false))
+        {
+            return;
+        }
+        T2IModel model = input.Get(T2IParamTypes.Model);
+        if (model?.ModelClass?.CompatClass != T2IModelClassSorter.CompatSeedVR2 || !input.TryGet(T2IParamTypes.InitImage, out Image media) || (media.Type.MetaType != MediaMetaType.Video && !media.Type.MimeType.StartsWith("image/")))
+        {
+            throw new SwarmUserErrorException("Run SeedVR requires a SeedVR model and a source image or video.");
+        }
+        input.Set(SeedVRModel, model);
+        long inputSeed = input.Get(T2IParamTypes.Seed);
+        JObject pass = new() { ["input_seed"] = inputSeed, ["sampling_seed"] = input.Get(T2IParamTypes.Seed, inputSeed + 9, sectionId: T2IParamInput.SectionID_SeedVR, includeBase: false) };
+        foreach (T2IRegisteredParam<int> param in new[] { T2IParamTypes.VAETileSize, T2IParamTypes.VAETileOverlap, T2IParamTypes.VAETemporalTileSize, T2IParamTypes.VAETemporalTileOverlap })
+        {
+            if (input.TryGet(param, out int value))
+            {
+                pass[param.Type.ID] = value;
+            }
+        }
+        input.ExtraMeta["seedvr_pass"] = pass;
+        input.ParamsQueried.UnionWith(input.InternalSet.ValuesInput.Keys.Where(isSeedVRParam));
+        if (!input.ExtraMeta.Remove("seedvr_source_metadata", out object supplied) || supplied is not string json)
+        {
+            return;
+        }
+        try
+        {
+            JObject source = JObject.Parse(json);
+            if (source["sui_image_params"] is not JObject parameters)
+            {
+                return;
+            }
+            input.MetadataModifiers.Add(metadata =>
+            {
+                metadata["sui_image_params"] = new JObject(parameters.Properties().Where(p => !isSeedVRParam(p.Name)).Concat(((JObject)metadata["sui_image_params"]).Properties().Where(p => isSeedVRParam(p.Name))));
+            });
+        }
+        catch (Exception ex)
+        {
+            Logs.Warning($"Could not process SeedVR metadata: {ex.ReadableString()}");
+        }
+        bool isSeedVRParam(string key)
+        {
+            if (key is not null && T2IParamTypes.TryGetType(key, out T2IParamType type, input))
+            {
+                for (T2IParamGroup group = type.Group; group is not null; group = group.Parent)
+                {
+                    if (group == GroupSeedVR)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
     /// <inheritdoc/>
     public override void OnShutdown()
     {
         T2IParamTypes.FakeTypeProviders.Remove(DynamicParamGenerator);
+        T2IParamInput.LateSpecialParameterHandlers.Remove(PrepareSeedVRInput);
     }
 
     /// <summary>Forces all currently running comfy backends to restart.</summary>
@@ -435,7 +497,7 @@ public class ComfyUIBackendExtension : Extension
         }
         Utilities.RunCheckedTask(async () =>
         {
-            HttpRequestMessage getReq = new(HttpMethod.Get, $"{backend.Address}/ComfyBackendDirect/object_info");
+            HttpRequestMessage getReq = new(HttpMethod.Get, $"{backend.Address}/ComfyBackendDirect/api/object_info");
             backend.RequestAdapter()?.Invoke(getReq);
             getReq.Headers.Add("X-Swarm-Backend-ID", $"{backend.LinkedRemoteBackendID}");
             HttpResponseMessage resp = await SwarmSwarmBackend.HttpClient.SendAsync(getReq, Program.GlobalProgramCancel);
@@ -613,7 +675,7 @@ public class ComfyUIBackendExtension : Extension
 
     public static T2IRegisteredParam<string> CustomWorkflowParam, SamplerParam, SchedulerParam, RefinerSamplerParam, RefinerSchedulerParam, RefinerUpscaleMethod, UseIPAdapterForRevision, IPAdapterWeightType, VideoPreviewType, VideoFrameInterpolationMethod, GligenModel, YoloModelInternal, PreferredDType, UseStyleModel, TeaCacheMode, EasyCacheMode, SetClipDevice, ModelAttentionBackend, UseSparseAttention, SeedVRUpscaleMethod, SeedVRColorCorrectionBehavior, EnableReferenceLatents, TextEncodedImage;
 
-    public static T2IRegisteredParam<bool> AITemplateParam, DebugRegionalPrompting, ShiftedLatentAverageInit, UseCfgZeroStar, UseTCFG, SeedVRSplitLatent;
+    public static T2IRegisteredParam<bool> AITemplateParam, DebugRegionalPrompting, ShiftedLatentAverageInit, UseCfgZeroStar, UseTCFG, SeedVRSplitLatent, SeedVROnly;
 
     public static T2IRegisteredParam<double> IPAdapterWeight, IPAdapterStart, IPAdapterEnd, SelfAttentionGuidanceScale, SelfAttentionGuidanceSigmaBlur, PerturbedAttentionGuidanceScale, StyleModelMergeStrength, StyleModelApplyStart, StyleModelMultiplyStrength, RescaleCFGMultiplier, TeaCacheThreshold, TeaCacheStart, NunchakuCacheThreshold, EasyCacheThreshold, EasyCacheStart, EasyCacheEnd, RenormCFG, NormalizedAttentionGuidanceScale, NormalizedAttentionGuidanceAlpha, NormalizedAttentionGuidanceTau, SeedVRUpscale, SeedVRPreDownscale;
 
@@ -642,9 +704,9 @@ public class ComfyUIBackendExtension : Extension
              "lcm///LCM (for LCM models)", "uni_pc///UniPC (Unified Predictor-Corrector)", "uni_pc_bh2///UniPC BH2", "res_multistep///Res MultiStep (for Cosmos)", "res_multistep_ancestral///Res MultiStep Ancestral (randomizing, for Cosmos)",
             "ipndm///iPNDM (Improved Pseudo-Numerical methods for Diffusion Models)", "ipndm_v///iPNDM-V (Variable-Step)", "deis///DEIS (Diffusion Exponential Integrator Sampler)", "gradient_estimation///Gradient Estimation (Improving from Optimization Perspective)",
             "er_sde///ER-SDE-Solver (Extended Reverse-Time)", "seeds_2///SEEDS 2 (Exponential SDE Solvers, variant of DPM++ SDE)", "seeds_3///SEEDS 3", "sa_solver///SA-Solver (Stochastic Adams)", "sa_solver_pece///SA-Solver PECE",
-            "exp_heun_2_x0///EXP Heun 2 x0", "exp_heun_2_x0_sde///EXP Heun 2 x0 SDE", "dpmpp_2m_sde_heun///DPM++ 2M SDE Heun", "dpmpp_2m_sde_heun_gpu///DPM++ 2M SDE Heun, GPU Seeded",
+            "exp_heun_2_x0///EXP Heun 2 x0", "exp_heun_2_x0_sde///EXP Heun 2 x0 SDE", "dpmpp_2m_sde_heun///DPM++ 2M SDE Heun", "dpmpp_2m_sde_heun_gpu///DPM++ 2M SDE Heun, GPU Seeded", "ab3///AB3 (ACE Music Adams-Bashforth)",
             // CFG++ variants
-            "euler_cfg_pp///Euler CFG++ (Manifold-constrained CFG)", "euler_ancestral_cfg_pp///Euler Ancestral CFG++", "dpmpp_2m_cfg_pp///DPM++ 2M CFG++", "dpmpp_2s_ancestral_cfg_pp///DPM++ 2S Ancestral CFG++ (2x Slow)", "res_multistep_cfg_pp///Res MultiStep CFG++", "res_multistep_ancestral_cfg_pp///Res MultiStep Ancestral CFG++", "gradient_estimation_cfg_pp///Gradient Estimation CFG++"
+            "euler_cfg_pp///Euler CFG++ (Manifold-constrained CFG)", "euler_ancestral_cfg_pp///Euler Ancestral CFG++", "dpmpp_2m_cfg_pp///DPM++ 2M CFG++", "dpmpp_2s_ancestral_cfg_pp///DPM++ 2S Ancestral CFG++ (2x Slow)", "res_multistep_cfg_pp///Res MultiStep CFG++", "res_multistep_ancestral_cfg_pp///Res MultiStep Ancestral CFG++", "gradient_estimation_cfg_pp///Gradient Estimation CFG++", "cfgpp_ud10_ab///AB UD10 CFG++ (Adams-Bashforth dynamic order)"
         ],
         Schedulers = ["normal///Normal", "karras///Karras", "exponential///Exponential", "simple///Simple", "ddim_uniform///DDIM Uniform", "sgm_uniform///SGM Uniform", "turbo///Turbo (for turbo models, max 10 steps)", "align_your_steps///Align Your Steps (Model-specific behavior)", "beta///Beta", "linear_quadratic///Linear Quadratic (Mochi)", "ltxv///LTX-Video", "ltxv-image///LTXV-Image", "kl_optimal///KL Optimal (Nvidia AYS)", "flux2///Flux.2", "ideogram4///Ideogram 4 Default", "ideogram4turbo///Ideogram4 Turbo"];
 
@@ -877,6 +939,10 @@ public class ComfyUIBackendExtension : Extension
             ));
         // ================================================ SeedVR ================================================
         GroupSeedVR = new T2IParamGroup("SeedVR", Toggles: true, Open: false, OrderPriority: -2.5, Description: "SeedVR2 is a one-step restoration model, run over the result of the normal generation.");
+        SeedVROnly = T2IParamTypes.Register<bool>(new("SeedVR Only", "If true, explicitly only run SeedVR and nothing else.",
+            "false", IgnoreIf: "false", FeatureFlag: "comfyui", Group: T2IParamTypes.GroupSwarmInternal, VisibleNormally: false, ExtraHidden: true, HideFromMetadata: true, AlwaysRetain: true
+            ));
+        T2IParamInput.LateSpecialParameterHandlers.Add(PrepareSeedVRInput);
         SeedVRModel = T2IParamTypes.Register<T2IModel>(new("SeedVR Model", "Which SeedVR2 model to restore with.",
             "None", IgnoreIf: "None", FeatureFlag: "comfyui", Group: GroupSeedVR, Subtype: "Stable-Diffusion", ChangeWeight: 9, DoNotPreview: true, OrderPriority: -10,
             GetValues: (session) => ["None", .. T2IParamTypes.CleanModelList(Program.MainSDModels.ListModelsFor(session).Where(m => m.ModelClass?.CompatClass?.ID == "seedvr2").OrderBy(m => m.Name).Select(m => m.Name))]
@@ -1028,7 +1094,7 @@ public class ComfyUIBackendExtension : Extension
         foreach (SwarmSwarmBackend swarmBackend in Program.Backends.RunningBackendsOfType<SwarmSwarmBackend>().Where(b => b.LinkedRemoteBackendType is not null && b.LinkedRemoteBackendType.StartsWith("comfyui_")))
         {
             string addr = $"{swarmBackend.Address}/ComfyBackendDirect";
-            yield return new(SwarmSwarmBackend.HttpClient, addr, addr, swarmBackend);
+            yield return new(SwarmSwarmBackend.HttpClient, $"{addr}/api", addr, swarmBackend);
         }
     }
 }

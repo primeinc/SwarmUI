@@ -58,8 +58,6 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
 
     public int Port;
 
-    public override string APIAddress => $"http://localhost:{Port}";
-
     public override string WebAddress => $"http://localhost:{Port}";
 
     public override bool CanIdle => false;
@@ -86,10 +84,10 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
     };
 
     /// <summary>The current version of the comfy frontend package that has been confirmed to not break.</summary>
-    public static string SwarmValidatedFrontendVersion = "1.57.6";
+    public static string SwarmValidatedFrontendVersion = "1.62.3";
 
     /// <summary>The current known version of PyTorch.</summary>
-    public static string CurrentTorchVersion = "2.15.0";
+    public static string CurrentTorchVersion = "2.16.0";
 
     /// <summary>List of known required python packages, as pairs of strings: Item1 is the folder name within python packages to look for, Item2 is the pip install command.</summary>
     public static List<(string, string)> RequiredPythonPackages =
@@ -477,6 +475,16 @@ public class ComfyUISelfStartBackend : ComfyUIAPIAbstractBackend
             AddLoadStatus($"All tasks done.");
         }
         await DoLibFixes(doFixFrontend, doLatestFrontend);
+        try
+        {
+            string showOutput = await Utilities.RunGitProcess("show --no-patch --format=%h^%s HEAD", ComfyPathBase);
+            string[] parts = showOutput.SplitFast('^', 1);
+            Logs.Init($"ComfyUI-{BackendData.ID} current git commit ({parts[0]}): {parts[1]}");
+        }
+        catch (Exception ex)
+        {
+            Logs.Debug($"Failed to read ComfyUI-{BackendData.ID} git commit: {ex.ReadableString()}");
+        }
         AddLoadStatus("Starting self-start ComfyUI process...");
         await NetworkBackendUtils.DoSelfStart(Settings.StartScript, this, $"ComfyUI-{BackendData.ID}", $"backend-{BackendData.ID}", Settings.GPU_ID, Settings.ExtraArgs.Trim() + " --port {PORT}" + addedArgs, InitInternal, (p, r) => { Port = p; RunningProcess = r; }, Settings.AutoRestart);
     }

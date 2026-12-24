@@ -142,6 +142,9 @@ public partial class WorkflowGenerator
     /// <summary>Returns true if the current model is a Ming Image model.</summary>
     public bool IsMingImage() => IsModelCompatClass(T2IModelClassSorter.CompatMingImage);
 
+    /// <summary>Returns true if the current model is Ming Image 0.2.</summary>
+    public bool IsMingImage02() => CurrentModelClass()?.ID == "ming-image-0.2";
+
     /// <summary>Returns true if the current model is a Zeta Chroma model.</summary>
     public bool IsZetaChroma() => IsModelCompatClass(T2IModelClassSorter.CompatZetaChroma);
 
@@ -285,6 +288,12 @@ public partial class WorkflowGenerator
     public bool IsVideoModel()
     {
         return IsLTXV() || IsLTXV2() || IsMochi() || IsHunyuanVideo() || IsHunyuanVideo15() || IsNvidiaCosmos1() || IsAnyWanModel() || IsKandinsky5VidLite() || IsKandinsky5VidPro() || IsMiniMaxH3();
+    }
+
+    /// <summary>Returns true if the current model is ACE Music v1 Flash.</summary>
+    public bool IsAceMusicFlash()
+    {
+        return IsModelCompatClass(T2IModelClassSorter.CompatAceMusicFlash);
     }
 
     /// <summary>Returns true if the current model is Ace Step 1.5.</summary>
@@ -455,9 +464,9 @@ public partial class WorkflowGenerator
                 ["seconds"] = UserInput.Get(T2IParamTypes.Text2AudioDuration, 120)
             }, id));
         }
-        else if (IsMiniMaxMusic3() || IsYue2())
+        else if (IsMiniMaxMusic3() || IsYue2() || IsAceMusicFlash())
         {
-            JProperty encodedNode = NodesOfClass(IsYue2() ? "YuE2GenerateMusic" : "MiniMaxMusic3TextEncode").FirstOrDefault();
+            JProperty encodedNode = NodesOfClass(IsYue2() ? "YuE2GenerateMusic" : IsAceMusicFlash() ? "TextEncodeAceMusicFlash" : "MiniMaxMusic3TextEncode").FirstOrDefault();
             JToken targetSeconds;
             if (encodedNode is not null)
             {
@@ -467,7 +476,7 @@ public partial class WorkflowGenerator
             {
                 targetSeconds = NodePath("6", 1); // TODO: This is a very wrong hack hardcoding the prompt path. This will break in many practical edge cases. Need to figure out the special routing that applies here.
             }
-            return resultAudio(CreateNode(IsYue2() ? "EmptyYuE2LatentAudio" : "EmptyMiniMaxMusic3LatentAudio", new JObject()
+            return resultAudio(CreateNode(IsYue2() ? "EmptyYuE2LatentAudio" : IsAceMusicFlash() ? "EmptyAceMusicFlashLatentAudio" : "EmptyMiniMaxMusic3LatentAudio", new JObject()
             {
                 ["batch_size"] = batchSize,
                 ["seconds"] = targetSeconds
@@ -735,7 +744,12 @@ public partial class WorkflowGenerator
 
         public string GetMingImageTextEncoder()
         {
-            return RequireClipModel("ming_image_0.1_ling_mini_2.0_int8_convrot.safetensors", "https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/text_encoders/ming_image_0.1_ling_mini_2.0_int8_convrot.safetensors", "9d9f31cfce37c24ae1589287f5c33bd9dda80e14ddf773b5e17a0bb69c8cc4b1", null);
+            return RequireClipModel("ming_image_0.1_ling_mini_2.0_int8_convrot.safetensors", "https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/text_encoders/ming_image_0.1_ling_mini_2.0_int8_convrot.safetensors", "9d9f31cfce37c24ae1589287f5c33bd9dda80e14ddf773b5e17a0bb69c8cc4b1", T2IParamTypes.LingModel);
+        }
+
+        public string GetMingImage02TextEncoder()
+        {
+            return RequireClipModel("ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "https://huggingface.co/Comfy-Org/Ming-Image/resolve/main/text_encoders/ming_image_0.2_ling_mini_2.0_int8_convrot.safetensors", "ea4403f8b20a46585273e277ea3ce505e0b96469e0b6ff3e9884654691fd9310", T2IParamTypes.LingModel);
         }
 
         public string GetQwenImage25_7b_tenc()
@@ -1461,7 +1475,7 @@ public partial class WorkflowGenerator
         }
         else if (IsMingImage())
         {
-            helpers.LoadClip("qwen_image", helpers.GetMingImageTextEncoder());
+            helpers.LoadClip("qwen_image", IsMingImage02() ? helpers.GetMingImage02TextEncoder() : helpers.GetMingImageTextEncoder());
             helpers.DoVaeLoader(null, T2IModelClassSorter.CompatMingImage, "ming-image-vae");
         }
         else if (IsHunyuanImage())
@@ -1519,7 +1533,7 @@ public partial class WorkflowGenerator
         else if (IsMiniMaxH3())
         {
             helpers.LoadClip("minimax", helpers.GetQwen3vl_32bMiniMaxModel());
-            helpers.DoVaeLoader(UserInput.SourceSession?.User?.Settings?.VAEs?.DefaultMiniMaxH3VAE, T2IModelClassSorter.CompatMiniMaxH3, "minimax-h3-video-int8-vae");
+            helpers.DoVaeLoader(UserInput.SourceSession?.User?.Settings?.VAEs?.DefaultMiniMaxH3VAE, (string)null/*T2IModelClassSorter.CompatMiniMaxH3*/, "minimax-h3-video-int8-vae");
             helpers.StandardAudioVaeLoad("minimax-h3-audio-vae");
             string shiftNode = CreateNode("MiniMaxH3SigmaShift", new JObject()
             {
@@ -1620,6 +1634,10 @@ public partial class WorkflowGenerator
             helpers.LoadClip("minimax", helpers.RequireClipModel("minimax_music3_text_encoder_pruned_int8_convrot.safetensors", "https://huggingface.co/Comfy-Org/MiniMax-Music-3/resolve/main/text_encoders/minimax_music3_text_encoder_pruned_int8_convrot.safetensors", "010b7416d2336a08c711bc22ee65849c9623069ddb7d89bec011a75699e52014", null));
             helpers.DoVaeLoader(null, T2IModelClassSorter.CompatMiniMaxMusic3, "minimax-music-3-vae");
             CurrentAudioVae = new WGNodeData([LoadingVAE, 0], this, WGNodeData.DT_AUDIOVAE, CurrentCompat());
+        }
+        else if (IsAceMusicFlash())
+        {
+            CurrentAudioVae = new WGNodeData(LoadingVAE, this, WGNodeData.DT_AUDIOVAE, CurrentCompat());
         }
         else if (IsYue2())
         {

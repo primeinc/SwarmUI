@@ -965,7 +965,7 @@ public partial class WorkflowGenerator
     public (JArray, JArray, JArray, JArray) BuildInputImageHandling(List<JArray> images, JArray pos, JArray neg, JArray latent)
     {
         JArray imgNeg = null;
-        if (IsKontext() || IsOmniGen() || IsQwenImage() || IsQwenImage21() || IsAnyFlux2() || IsFlux3Image() || IsBoogu() || IsFibo2() || IsMageFlow() || IsMingImage() || (IsKrea2() && UserInput.Get(ComfyUIBackendExtension.EnableReferenceLatents, "none") != "none"))
+        if (IsKontext() || IsOmniGen() || IsQwenImage() || IsQwenImage21() || IsAnyFlux2() || IsFlux3Image() || IsBoogu() || IsFibo2() || IsMageFlow() || IsMingImage() || IsIdeogram4() || (IsKrea2() && UserInput.Get(ComfyUIBackendExtension.EnableReferenceLatents, "none") != "none"))
         {
             if (IsOmniGen() || IsQwenImageEditPlus() || IsQwenImage21() || IsFlux3Image() || IsBoogu() || IsFibo2() || IsMageFlow())
             {
@@ -1143,6 +1143,11 @@ public partial class WorkflowGenerator
         else if (IsMiniMaxH3())
         {
             defsampler ??= "res_multistep";
+            defscheduler ??= "simple";
+        }
+        else if (IsAceMusicFlash())
+        {
+            defsampler ??= "ab3";
             defscheduler ??= "simple";
         }
         else if (IsYue2())
@@ -2136,6 +2141,7 @@ public partial class WorkflowGenerator
                 }
                 if (VideoEndImage is not null)
                 {
+                    Frames = ((Frames + 1) / 4) * 4 + 1;
                     WGNodeData endFrame = g.LoadImage(VideoEndImage, "${videoendframe}", false);
                     string scaled = g.CreateNode("ImageScale", new JObject()
                     {
@@ -2227,6 +2233,7 @@ public partial class WorkflowGenerator
                 });
                 if (VideoEndImage is not null)
                 {
+                    Frames = ((Frames + 1) / 4) * 4 + 1;
                     WGNodeData endFrame = g.LoadImage(VideoEndImage, "${videoendframe}", false);
                     string scaled = g.CreateNode("ImageScale", new JObject()
                     {
@@ -2782,6 +2789,33 @@ public partial class WorkflowGenerator
                 ["min_p"] = 0
             }, id);
         }
+        else if (IsAceMusicFlash())
+        {
+            if (!isPositive)
+            {
+                return FinalPrompt;
+            }
+            JObject inputs = new()
+            {
+                ["clip"] = clip,
+                ["caption"] = UserInput.Get(T2IParamTypes.Text2AudioStyle, "pop"),
+                ["lyrics"] = prompt,
+                ["duration"] = Math.Clamp(UserInput.Get(T2IParamTypes.Text2AudioDuration, 120), 0.08, 600),
+                ["seed"] = UserInput.Get(T2IParamTypes.Seed, 0)
+            };
+            string abc = CreateNode("AceMusicFlashGenerateABC", new JObject(inputs)
+            {
+                ["plan_mode"] = "generate",
+                ["max_abc_tokens"] = 8192
+            });
+            node = CreateNode("TextEncodeAceMusicFlash", new JObject(inputs)
+            {
+                ["use_abc"] = false,
+                ["abc"] = NodePath(abc, 0),
+                ["plan_mode"] = "use supplied plan",
+                ["plan_mode.plan"] = NodePath(abc, 1)
+            }, id);
+        }
         else if (IsYue2())
         {
             if (!isPositive)
@@ -2871,7 +2905,7 @@ public partial class WorkflowGenerator
                 ["target_height"] = height,
                 ["guidance"] = UserInput.Get(T2IParamTypes.FluxGuidanceScale, defaultGuidance),
                 ["images"] = imageNode,
-                ["llama_template"] = IsBoogu() || IsFibo2() ? null : "krea2" // TODO: Ideogram preferred template?
+                ["llama_template"] = IsBoogu() || IsFibo2() || IsIdeogram4() ? null : "krea2"
             }, id);
         }
         else if (IsQwenImageEdit() && (isPositive || IsQwenImageEditPlus()) && (qwenImage = GetPromptImage(true, true)) is not null)
@@ -3130,7 +3164,7 @@ public partial class WorkflowGenerator
         }
         if (UserInput.Get(T2IParamTypes.ModelSpecificEnhancements, true))
         {
-            if (IsAceStep15() || IsMiniMaxMusic3())
+            if (IsAceStep15() || IsAceMusicFlash() || IsMiniMaxMusic3())
             {
                 return true;
             }

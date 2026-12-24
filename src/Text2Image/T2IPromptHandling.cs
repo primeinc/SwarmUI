@@ -768,12 +768,12 @@ public class T2IPromptHandling
         PromptTagLengthEstimators["macro"] = estimateEmpty;
         PromptTagBasicProcessors["trigger"] = (data, context) =>
         {
-            List<string> phrases = [];
+            IEnumerable<string> phrases = [];
             void add(string str)
             {
                 if (!string.IsNullOrWhiteSpace(str))
                 {
-                    phrases.Add(str);
+                    phrases = phrases.Union(str.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
                 }
             }
             add(context.Input.Get(T2IParamTypes.Model)?.Metadata?.TriggerPhrase);
@@ -785,7 +785,7 @@ public class T2IPromptHandling
                     string matched = T2IParamTypes.GetBestModelInList(lora, context.Loras);
                     if (matched is not null)
                     {
-                        add(Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase.Replace(';', ','));
+                        add(Program.T2IModelSets["LoRA"].GetModel(matched)?.Metadata?.TriggerPhrase);
                     }
                 }
             }
@@ -862,7 +862,16 @@ public class T2IPromptHandling
                 Logs.Verbose($"[Prompt Parsing] Found tag {val}, will fill... prefix = '{prefix}', data = '{data}', predata = '{preData}', section = '{sectionId}', setID = '{setId}'");
                 if (set.TryGetValue(prefix, out Func<string, PromptTagContext, string> proc))
                 {
-                    string result = proc(data, context);
+                    string result = data;
+                    try
+                    {
+                        result = proc(data, context);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logs.Error($"[Prompt Parsing] Failed to process prompt syntax tag <{tag}> from user '{context.Input?.SourceSession?.User?.UserID}': {ex.ReadableString()}");
+                        throw new SwarmUserErrorException($"Failed to process prompt tag <{tag}>: {(ex is SwarmReadableErrorException ? ex.ReadableString() : "Internal error, see Logs for details")}");
+                    }
                     if (sectionId != context.SectionID)
                     {
                         Logs.Verbose($"[Prompt Parsing] Section ID changed from {sectionId} to {context.SectionID}");

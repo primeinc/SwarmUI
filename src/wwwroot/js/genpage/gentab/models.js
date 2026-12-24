@@ -18,6 +18,7 @@ class ModelClass {
     constructor(data, compatClass) {
         this.id = data.id;
         this.name = data.name;
+        this.docsUrl = data.docs_url;
         this.compatClass = compatClass;
         this.standardWidth = data.standard_width;
         this.standardHeight = data.standard_height;
@@ -460,6 +461,9 @@ function isModelArchCorrect(model, curCompat = null) {
             if (model.architecture.endsWith('/lora') && model.compat_class.startsWith('flux-1') && curCompat.startsWith('chroma')) {
                 return true;
             }
+            if (model.architecture.endsWith('/lora') && model.compat_class == 'minimax-h3' && curCompat == 'minimax-h3-image') {
+                return true;
+            }
             return model.compat_class == curCompat;
         }
     }
@@ -494,7 +498,7 @@ class ModelBrowserWrapper {
         this.modelDescribeCallbacks = [];
     }
 
-    sortModelLocal(a, b, files) {
+    sortModelLocal(a, b) {
         if (this.subType != 'Stable-Diffusion') {
             let aCorrect = isModelArchCorrect(a);
             let bCorrect = isModelArchCorrect(b);
@@ -527,9 +531,7 @@ class ModelBrowserWrapper {
         if (!aName.endsWith('.engine') && bName.endsWith('.engine')) {
             return 1;
         }
-        let aIndex = files.indexOf(a);
-        let bIndex = files.indexOf(b);
-        return aIndex - bIndex;
+        return 0;
     }
 
     listModelFolderAndFiles(path, isRefresh, callback, depth) {
@@ -566,7 +568,7 @@ class ModelBrowserWrapper {
         }
         let prefix = path == '' ? '' : (path.endsWith('/') ? path : `${path}/`);
         genericRequest('ListModels', {'path': path, 'depth': Math.round(depth), 'subtype': this.subType, 'sortBy': sortBy, 'sortReverse': reverse}, data => {
-            let files = data.files.sort((a,b) => this.sortModelLocal(a, b, data.files)).map(f => { return { 'name': f.name, 'data': f }; });
+            let files = data.files.sort((a, b) => this.sortModelLocal(a, b)).map(f => { return { 'name': f.name, 'data': f }; });
             for (let file of files) {
                 file.data.display = cleanModelName(file.data.name.substring(prefix.length));
                 this.models[file.name] = file;
@@ -781,6 +783,10 @@ class ModelBrowserWrapper {
                 callback(result, model);
             }
             return result;
+        }
+        let docsUrl = modelsHelpers.modelClasses[model.data.architecture]?.docsUrl;
+        if (docsUrl) {
+            buttons.push({ label: 'View Model Type Docs', onclick: () => window.open(docsUrl, '_blank') });
         }
         let isCorrect = this.subType == 'Stable-Diffusion' || isModelArchCorrect(model.data);
         let interject = '';
@@ -1172,7 +1178,7 @@ class CurrentModelHelper {
     }
 
     updateDesiredModel(callback) {
-        if (!this.desiredModel || this.desiredModel == this.curModel) {
+        if (!this.desiredModel || (this.curModel && cleanModelName(this.desiredModel) == cleanModelName(this.curModel))) {
             callback?.();
             return;
         }
