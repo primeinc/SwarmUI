@@ -1,6 +1,0 @@
-bin/
-obj/
-__pycache__/
-*.pyc
-perf-results*.json
-swarm-perf-*/
